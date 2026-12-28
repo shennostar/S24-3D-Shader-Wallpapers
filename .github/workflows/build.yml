@@ -1,0 +1,1256 @@
+name: Build S24 3D Shader Wallpapers
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install Python image tools for matching thumbnails
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy python3-pil
+
+      - name: Generate 3D shader Android project
+        run: |
+          python3 - << 'PYEOF'
+          import math, subprocess
+          from pathlib import Path
+          import numpy as np
+          from PIL import Image
+
+          THEMES = [
+              {
+                  "id": "onyx",
+                  "label": "3D Onyx Black",
+                  "apk": "s24-3d-onyx.apk",
+                  "bg_top": (0.31, 0.32, 0.30),
+                  "bg_mid": (0.17, 0.18, 0.17),
+                  "bg_bot": (0.06, 0.07, 0.07),
+                  "halo": (0.78, 0.76, 0.57),
+                  "s0_core": (0.31, 0.32, 0.30),
+                  "s0_deep": (0.08, 0.085, 0.095),
+                  "s0_rim": (0.79, 0.75, 0.47),
+                  "s1_core": (0.23, 0.24, 0.23),
+                  "s1_deep": (0.07, 0.075, 0.08),
+                  "s2_core": (0.24, 0.25, 0.27),
+                  "s2_deep": (0.055, 0.06, 0.068),
+                  "sparkle": (0.94, 0.92, 0.82),
+                  "bevel": (0.05, 0.055, 0.06),
+              },
+              {
+                  "id": "marble",
+                  "label": "3D Marble Gray",
+                  "apk": "s24-3d-marble.apk",
+                  "bg_top": (0.89, 0.88, 0.84),
+                  "bg_mid": (0.77, 0.78, 0.75),
+                  "bg_bot": (0.55, 0.56, 0.54),
+                  "halo": (0.98, 0.97, 0.87),
+                  "s0_core": (0.80, 0.81, 0.77),
+                  "s0_deep": (0.45, 0.46, 0.43),
+                  "s0_rim": (0.94, 0.91, 0.66),
+                  "s1_core": (0.69, 0.70, 0.67),
+                  "s1_deep": (0.39, 0.40, 0.38),
+                  "s2_core": (0.63, 0.64, 0.61),
+                  "s2_deep": (0.29, 0.30, 0.28),
+                  "sparkle": (1.00, 0.99, 0.95),
+                  "bevel": (0.31, 0.32, 0.30),
+              },
+              {
+                  "id": "violet",
+                  "label": "3D Cobalt Violet",
+                  "apk": "s24-3d-violet.apk",
+                  "bg_top": (0.91, 0.89, 0.85),
+                  "bg_mid": (0.86, 0.86, 0.89),
+                  "bg_bot": (0.66, 0.67, 0.72),
+                  "halo": (1.00, 0.99, 0.88),
+                  "s0_core": (0.81, 0.83, 0.96),
+                  "s0_deep": (0.53, 0.55, 0.70),
+                  "s0_rim": (0.97, 0.94, 0.66),
+                  "s1_core": (0.71, 0.72, 0.80),
+                  "s1_deep": (0.44, 0.45, 0.54),
+                  "s2_core": (0.68, 0.70, 0.79),
+                  "s2_deep": (0.29, 0.31, 0.39),
+                  "sparkle": (1.00, 1.00, 1.00),
+                  "bevel": (0.37, 0.38, 0.47),
+              },
+              {
+                  "id": "amber",
+                  "label": "3D Amber Yellow",
+                  "apk": "s24-3d-amber.apk",
+                  "bg_top": (0.95, 0.93, 0.86),
+                  "bg_mid": (0.90, 0.87, 0.73),
+                  "bg_bot": (0.73, 0.67, 0.49),
+                  "halo": (1.00, 0.99, 0.89),
+                  "s0_core": (0.94, 0.88, 0.59),
+                  "s0_deep": (0.72, 0.64, 0.35),
+                  "s0_rim": (1.00, 0.97, 0.73),
+                  "s1_core": (0.87, 0.83, 0.67),
+                  "s1_deep": (0.61, 0.56, 0.41),
+                  "s2_core": (0.82, 0.77, 0.57),
+                  "s2_deep": (0.49, 0.44, 0.30),
+                  "sparkle": (1.00, 0.99, 0.94),
+                  "bevel": (0.52, 0.47, 0.29),
+              },
+          ]
+
+          def write(path, content):
+              p = Path(path)
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(content, encoding="utf-8")
+
+          def rgb_str(t):
+              return f"{t[0]:.4f},{t[1]:.4f},{t[2]:.4f}"
+
+          def fract(x):
+              return x - np.floor(x)
+
+          def smoothstep(e0, e1, x):
+              t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+              return t * t * (3.0 - 2.0 * t)
+
+          def hash21(px, py):
+              p3x = fract(px * 0.1031)
+              p3y = fract(py * 0.1031)
+              p3z = fract(px * 0.1031)
+              d = p3x * (p3y + 33.33) + p3y * (p3z + 33.33) + p3z * (p3x + 33.33)
+              p3x = p3x + d
+              p3y = p3y + d
+              p3z = p3z + d
+              return fract((p3x + p3y) * p3z)
+
+          def sparkle_layer(ux, uy, density, thresh, rad):
+              gx = ux * density
+              gy = uy * density
+              ix = np.floor(gx)
+              iy = np.floor(gy)
+              fx = gx - ix
+              fy = gy - iy
+              h = hash21(ix, iy)
+              h2 = hash21(ix + 17.3, iy - 9.1)
+              ox = 0.22 + 0.56 * h
+              oy = 0.22 + 0.56 * h2
+              dist = np.sqrt((fx - ox) ** 2 + (fy - oy) ** 2)
+              dot = 1.0 - smoothstep(rad * 0.2, rad, dist)
+              active = (h > thresh).astype(np.float32)
+              intensity = np.clip((h - thresh) / max(1e-4, 1.0 - thresh), 0.0, 1.0)
+              return dot * active * (0.45 + 0.55 * intensity)
+
+          ICO_DIRS = [
+              ( 0.5257311,  0.8506508,  0.0),
+              (-0.5257311,  0.8506508,  0.0),
+              ( 0.5257311, -0.8506508,  0.0),
+              (-0.5257311, -0.8506508,  0.0),
+              ( 0.0,  0.5257311,  0.8506508),
+              ( 0.0, -0.5257311,  0.8506508),
+              ( 0.0,  0.5257311, -0.8506508),
+              ( 0.0, -0.5257311, -0.8506508),
+              ( 0.8506508,  0.0,  0.5257311),
+              (-0.8506508,  0.0,  0.5257311),
+              ( 0.8506508,  0.0, -0.5257311),
+              (-0.8506508,  0.0, -0.5257311),
+          ]
+
+          def mix(a, b, t):
+              return a * (1.0 - t) + b * t
+
+          def render_orb_image(theme, w, h, cx_view=0.0, cy_view=0.0, span=1.0):
+              scale = min(w, h) / span
+              xs = (np.arange(w, dtype=np.float32)[None, :] + 0.5 - 0.5 * w) / scale + cx_view
+              ys = (0.5 * h - (np.arange(h, dtype=np.float32)[:, None] + 0.5)) / scale + cy_view
+              px, py = np.broadcast_arrays(xs, ys)
+              aa = 1.6 / scale
+
+              bg_t = np.clip((py + 1.05) / 2.1, 0.0, 1.0)
+              col = np.zeros((h, w, 3), dtype=np.float32)
+              for c in range(3):
+                  lo = mix(theme["bg_bot"][c], theme["bg_mid"][c], smoothstep(0.0, 0.55, bg_t))
+                  col[..., c] = mix(lo, theme["bg_top"][c], smoothstep(0.45, 1.0, bg_t))
+
+              diag_glow = np.exp(-((px - 0.36) ** 2 * 2.2 + (py + 0.16) ** 2 * 1.4)) * 0.25
+              halo_col = np.array(theme["halo"], dtype=np.float32)
+              col = mix(col, halo_col, diag_glow[..., None])
+
+              def blend_bg_sphere(dst, center, rad, core_c, deep_c, glitter_amt, rim_bias):
+                  dx = px - center[0]
+                  dy = py - center[1]
+                  d2 = dx * dx + dy * dy
+                  dist = np.sqrt(np.maximum(d2, 0.0))
+                  cov = (1.0 - smoothstep(rad - aa, rad + aa, dist))[..., None]
+                  nz = np.sqrt(np.maximum(rad * rad - d2, 0.0)) / rad
+                  nx = dx / rad
+                  ny = dy / rad
+                  nlen = np.sqrt(np.maximum(nx * nx + ny * ny + nz * nz, 1e-6))
+                  nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+                  ndv = np.clip(nz, 0.0, 1.0)
+
+                  lx, ly, lz = -0.35, 0.58, 0.73
+                  diff = np.clip(nx * lx + ny * ly + nz * lz, 0.0, 1.0)
+                  fres = np.power(np.maximum(1.0 - ndv, 0.0001), 2.1)
+                  shade = np.clip(0.32 + 0.58 * diff + 0.22 * (ny * rim_bias), 0.0, 1.0)
+                  s = mix(
+                      np.array(deep_c, dtype=np.float32),
+                      np.array(core_c, dtype=np.float32),
+                      shade[..., None],
+                  )
+                  rim_w = fres * np.clip(0.45 + 0.55 * (nx * 0.2 + ny * rim_bias), 0.0, 1.0)
+                  s = mix(s, halo_col, np.clip(rim_w * 0.55, 0.0, 1.0)[..., None])
+                  bevel = (1.0 - smoothstep(0.0, 0.14, ndv)) * 0.34
+                  s = mix(s, np.array(theme["bevel"], dtype=np.float32), bevel[..., None])
+
+                  su = nx * 1.15 + nz * 0.14
+                  sv = ny * 1.15 - nz * 0.12
+                  sp1 = sparkle_layer(su, sv, 165.0, 0.78, 0.24)
+                  sp2 = sparkle_layer(su + 3.1, sv - 1.7, 92.0, 0.90, 0.16)
+                  mask_sp = glitter_amt * (0.28 + 0.72 * np.clip(0.35 + ny * rim_bias * 0.8 + fres * 0.65, 0.0, 1.0))
+                  sp = np.clip((sp1 * 0.55 + sp2 * 0.95) * mask_sp, 0.0, 1.0)[..., None]
+                  s = mix(s, np.array(theme["sparkle"], dtype=np.float32), sp)
+                  return mix(dst, s, cov)
+
+              col = blend_bg_sphere(col, (0.34, 1.09), 0.58, theme["s1_core"], theme["s1_deep"], 0.28, -1.0)
+              col = blend_bg_sphere(col, (0.48, -0.96), 0.69, theme["s2_core"], theme["s2_deep"], 0.92, 1.0)
+
+              gap_glow = np.exp(-((px - 0.34) ** 2 * 4.2 + (py + 0.26) ** 2 * 2.8)) * 0.42
+              col = mix(col, halo_col, gap_glow[..., None])
+
+              # Hero Sphere S0
+              cx, cy, rad = -0.19, 0.16, 0.64
+              dx = px - cx
+              dy = py - cy
+              d2 = dx * dx + dy * dy
+              dist = np.sqrt(np.maximum(d2, 0.0))
+              cov = (1.0 - smoothstep(rad - aa, rad + aa, dist))[..., None]
+              nx = dx / rad
+              ny = dy / rad
+              nz = np.sqrt(np.maximum(1.0 - (nx * nx + ny * ny), 0.0))
+              nlen = np.sqrt(np.maximum(nx * nx + ny * ny + nz * nz, 1e-6))
+              nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+              ndv = np.clip(nz, 0.0, 1.0)
+
+              # Rotate normal for crystal facet orientation
+              cyaw, syaw = math.cos(0.46), math.sin(0.46)
+              rx = cyaw * nx + syaw * nz
+              ry = ny
+              rz = -syaw * nx + cyaw * nz
+              cpit, spit = math.cos(0.28), math.sin(0.28)
+              rnx = rx
+              rny = cpit * ry - spit * rz
+              rnz = spit * ry + cpit * rz
+
+              best = np.full((h, w), -2.0, dtype=np.float32)
+              second = np.full((h, w), -2.0, dtype=np.float32)
+              bx = np.zeros((h, w), dtype=np.float32)
+              by = np.zeros((h, w), dtype=np.float32)
+              bz = np.ones((h, w), dtype=np.float32)
+              for fx, fy, fz in ICO_DIRS:
+                  d = rnx * fx + rny * fy + rnz * fz
+                  m1 = d > best
+                  m2 = (~m1) & (d > second)
+                  second = np.where(m1, best, np.where(m2, d, second))
+                  best = np.where(m1, d, best)
+                  bx = np.where(m1, fx, bx)
+                  by = np.where(m1, fy, by)
+                  bz = np.where(m1, fz, bz)
+
+              edge = smoothstep(0.0, 0.022, best - second)
+              ridge = (1.0 - edge) * 0.055 * smoothstep(0.15, 0.55, ndv)
+
+              # Rotate light into facet space
+              lx, ly, lz = -0.45, 0.52, 0.72
+              ltx = cyaw * lx + syaw * lz
+              lty = ly
+              ltz = -syaw * lx + cyaw * lz
+              rlx = ltx
+              rly = cpit * lty - spit * ltz
+              rlz = spit * lty + cpit * ltz
+
+              fdiff = np.clip(bx * rlx + by * rly + bz * rlz, 0.0, 1.0)
+              sdiff = np.clip(nx * lx + ny * ly + nz * lz, 0.0, 1.0)
+              diff_blend = mix(sdiff, fdiff, 0.28)
+              fres = np.power(np.maximum(1.0 - ndv, 0.0001), 2.2)
+
+              s0_core = np.array(theme["s0_core"], dtype=np.float32)
+              s0_deep = np.array(theme["s0_deep"], dtype=np.float32)
+              s0_rim = np.array(theme["s0_rim"], dtype=np.float32)
+              s0 = mix(s0_deep, s0_core, np.clip(0.28 + 0.62 * diff_blend + 0.22 * ndv, 0.0, 1.0)[..., None])
+
+              facet_tint = (fdiff - sdiff) * 0.16 * smoothstep(0.18, 0.65, ndv)
+              s0 = np.clip(s0 + facet_tint[..., None] + ridge[..., None], 0.0, 1.0)
+
+              # Soft crescent warm rim glow on lower-right inner edge
+              dir_len = np.sqrt(np.maximum(nx * nx + ny * ny, 1e-6))
+              crescent_dir = np.clip((nx / dir_len) * 0.56 + (ny / dir_len) * (-0.82), 0.0, 1.0)
+              crescent = np.power(np.maximum(crescent_dir, 0.0001), 1.5) * np.power(np.maximum(1.0 - ndv, 0.0001), 1.7)
+              s0 = mix(s0, s0_rim, np.clip(crescent * 1.15, 0.0, 1.0)[..., None])
+
+              # Inner white caustic highlight & crisp thin outer bevel
+              inner_caustic = smoothstep(0.08, 0.26, ndv) * (1.0 - smoothstep(0.26, 0.55, ndv)) * crescent_dir * 0.24
+              s0 = mix(s0, halo_col, np.clip(inner_caustic, 0.0, 1.0)[..., None])
+              top_bevel = (1.0 - smoothstep(0.0, 0.13, ndv)) * (1.0 - crescent_dir * 0.65) * 0.36
+              s0 = mix(s0, np.array(theme["bevel"], dtype=np.float32), top_bevel[..., None])
+
+              # Subtle micro-glitter sparkles across hero sphere
+              su = nx * 1.05 + nz * 0.12
+              sv = ny * 1.05 - nz * 0.10
+              sp1 = sparkle_layer(su, sv, 175.0, 0.80, 0.22)
+              sp2 = sparkle_layer(su - 2.3, sv + 4.1, 98.0, 0.91, 0.15)
+              sp_mask = np.clip(0.18 + 0.85 * fres + 0.45 * crescent_dir, 0.0, 1.0)
+              sp = np.clip((sp1 * 0.48 + sp2 * 0.85) * sp_mask, 0.0, 1.0)[..., None]
+              s0 = mix(s0, np.array(theme["sparkle"], dtype=np.float32), sp)
+
+              col = mix(col, s0, cov)
+              return np.clip(col * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+          write("settings.gradle", """pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "S24Orb3D"
+          include ':app'
+          """)
+
+          write("build.gradle", """plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          """)
+
+          write("gradle.properties", """org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          """)
+
+          write("app/src/main/AndroidManifest.xml", """<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:name="android.software.live_wallpaper" android:required="true" />
+              <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@drawable/ic_wallpaper">
+                  <service
+                      android:name="com.shenno.s24orb3d.OrbWallpaperService"
+                      android:label="@string/app_name"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_WALLPAPER">
+                      <intent-filter>
+                          <action android:name="android.service.wallpaper.WallpaperService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.service.wallpaper"
+                          android:resource="@xml/wallpaper" />
+                  </service>
+              </application>
+          </manifest>
+          """)
+
+          write("app/src/main/res/xml/wallpaper.xml", """<?xml version="1.0" encoding="utf-8"?>
+          <wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/wallpaper_desc"
+              android:thumbnail="@drawable/thumb_wallpaper" />
+          """)
+
+          write("app/src/main/java/com/shenno/s24orb3d/OrbWallpaperService.java", r"""package com.shenno.s24orb3d;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.hardware.Sensor;
+          import android.hardware.SensorEvent;
+          import android.hardware.SensorEventListener;
+          import android.hardware.SensorManager;
+          import android.opengl.EGL14;
+          import android.opengl.EGLConfig;
+          import android.opengl.EGLContext;
+          import android.opengl.EGLDisplay;
+          import android.opengl.EGLSurface;
+          import android.opengl.GLES20;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.HandlerThread;
+          import android.os.SystemClock;
+          import android.service.wallpaper.WallpaperService;
+          import android.view.Choreographer;
+          import android.view.MotionEvent;
+          import android.view.SurfaceHolder;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
+          import java.nio.FloatBuffer;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.TimeUnit;
+
+          public class OrbWallpaperService extends WallpaperService {
+              @Override
+              public Engine onCreateEngine() {
+                  return new OrbEngine();
+              }
+
+              private class OrbEngine extends Engine implements SensorEventListener, Choreographer.FrameCallback {
+                  private static final long SETTLE_DURATION_MS = 3400L;
+
+                  private static final String VERTEX_SHADER =
+                      "attribute vec4 aPosition;\n" +
+                      "void main() {\n" +
+                      "    gl_Position = aPosition;\n" +
+                      "}\n";
+
+                  private static final String FRAGMENT_SHADER =
+                      "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+                      "precision highp float;\n" +
+                      "#else\n" +
+                      "precision mediump float;\n" +
+                      "#endif\n" +
+                      "uniform vec2 uResolution;\n" +
+                      "uniform float uProgress;\n" +
+                      "uniform vec2 uTilt;\n" +
+                      "uniform vec3 uBgTop;\n" +
+                      "uniform vec3 uBgMid;\n" +
+                      "uniform vec3 uBgBot;\n" +
+                      "uniform vec3 uHalo;\n" +
+                      "uniform vec3 uS0Core;\n" +
+                      "uniform vec3 uS0Deep;\n" +
+                      "uniform vec3 uS0Rim;\n" +
+                      "uniform vec3 uS1Core;\n" +
+                      "uniform vec3 uS1Deep;\n" +
+                      "uniform vec3 uS2Core;\n" +
+                      "uniform vec3 uS2Deep;\n" +
+                      "uniform vec3 uSparkle;\n" +
+                      "uniform vec3 uBevel;\n" +
+                      "\n" +
+                      "float hash21(vec2 p) {\n" +
+                      "    vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n" +
+                      "    p3 += dot(p3, p3.yzx + 33.33);\n" +
+                      "    return fract((p3.x + p3.y) * p3.z);\n" +
+                      "}\n" +
+                      "\n" +
+                      "float sparkleLayer(vec2 uv, float density, float thresh, float rad, float glintBias) {\n" +
+                      "    vec2 g = uv * density;\n" +
+                      "    vec2 id = floor(g);\n" +
+                      "    vec2 f = fract(g);\n" +
+                      "    float h = hash21(id);\n" +
+                      "    float h2 = hash21(id + vec2(17.3, -9.1));\n" +
+                      "    vec2 c = vec2(0.22 + 0.56 * h, 0.22 + 0.56 * h2);\n" +
+                      "    float d = length(f - c);\n" +
+                      "    float dotMask = 1.0 - smoothstep(rad * 0.2, rad, d);\n" +
+                      "    float on = step(thresh, h);\n" +
+                      "    float tw = 0.55 + 0.45 * sin(h * 41.0 + glintBias * 5.2);\n" +
+                      "    return dotMask * on * tw;\n" +
+                      "}\n" +
+                      "\n" +
+                      "vec3 rotY(vec3 v, float a) {\n" +
+                      "    float c = cos(a); float s = sin(a);\n" +
+                      "    return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);\n" +
+                      "}\n" +
+                      "\n" +
+                      "vec3 rotX(vec3 v, float a) {\n" +
+                      "    float c = cos(a); float s = sin(a);\n" +
+                      "    return vec3(v.x, c * v.y - s * v.z, s * v.y + c * v.z);\n" +
+                      "}\n" +
+                      "\n" +
+                      "vec3 shadeBgSphere(vec3 dst, vec2 p, float aa, vec2 center, float rad,\n" +
+                      "                   vec3 coreC, vec3 deepC, float glitterAmt, float rimBias, float glint) {\n" +
+                      "    vec2 dxy = p - center;\n" +
+                      "    float dist = length(dxy);\n" +
+                      "    float cov = 1.0 - smoothstep(rad - aa, rad + aa, dist);\n" +
+                      "    if (cov <= 0.001) return dst;\n" +
+                      "    vec2 nxy = dxy / rad;\n" +
+                      "    float nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));\n" +
+                      "    vec3 n = normalize(vec3(nxy, nz));\n" +
+                      "    float ndv = clamp(n.z, 0.0, 1.0);\n" +
+                      "    vec3 lightDir = normalize(vec3(-0.35 + uTilt.x * 0.40, 0.58 + uTilt.y * 0.35, 0.73));\n" +
+                      "    float diff = clamp(dot(n, lightDir), 0.0, 1.0);\n" +
+                      "    float fres = pow(max(1.0 - ndv, 0.0001), 2.1);\n" +
+                      "    float shade = clamp(0.32 + 0.58 * diff + 0.22 * (n.y * rimBias), 0.0, 1.0);\n" +
+                      "    vec3 s = mix(deepC, coreC, shade);\n" +
+                      "    float rimW = fres * clamp(0.45 + 0.55 * (n.x * 0.2 + n.y * rimBias), 0.0, 1.0);\n" +
+                      "    s = mix(s, uHalo, clamp(rimW * 0.55, 0.0, 1.0));\n" +
+                      "    float bevel = (1.0 - smoothstep(0.0, 0.14, ndv)) * 0.34;\n" +
+                      "    s = mix(s, uBevel, bevel);\n" +
+                      "    vec2 suv = vec2(n.x * 1.15 + n.z * 0.14, n.y * 1.15 - n.z * 0.12) + uTilt * 0.06;\n" +
+                      "    float sp1 = sparkleLayer(suv, 165.0, 0.78, 0.24, glint);\n" +
+                      "    float sp2 = sparkleLayer(suv + vec2(3.1, -1.7), 92.0, 0.90, 0.16, glint * 1.4);\n" +
+                      "    float spMask = glitterAmt * (0.28 + 0.72 * clamp(0.35 + n.y * rimBias * 0.8 + fres * 0.65, 0.0, 1.0));\n" +
+                      "    float sp = clamp((sp1 * 0.55 + sp2 * 0.95) * spMask, 0.0, 1.0);\n" +
+                      "    s = mix(s, uSparkle, sp);\n" +
+                      "    return mix(dst, s, cov);\n" +
+                      "}\n" +
+                      "\n" +
+                      "void checkFace(vec3 rn, vec3 dir, inout float best, inout float sec, inout vec3 bDir) {\n" +
+                      "    float d = dot(rn, dir);\n" +
+                      "    if (d > best) {\n" +
+                      "        sec = best;\n" +
+                      "        best = d;\n" +
+                      "        bDir = dir;\n" +
+                      "    } else if (d > sec) {\n" +
+                      "        sec = d;\n" +
+                      "    }\n" +
+                      "}\n" +
+                      "\n" +
+                      "void main() {\n" +
+                      "    float scale = min(uResolution.x, uResolution.y);\n" +
+                      "    vec2 p = (gl_FragCoord.xy - 0.5 * uResolution.xy) / scale;\n" +
+                      "    float aa = 1.6 / scale;\n" +
+                      "    float invP = 1.0 - uProgress;\n" +
+                      "    float bgT = clamp((p.y + 1.05) / 2.1, 0.0, 1.0);\n" +
+                      "    vec3 col = mix(mix(uBgBot, uBgMid, smoothstep(0.0, 0.55, bgT)), uBgTop, smoothstep(0.45, 1.0, bgT));\n" +
+                      "    vec2 haloPos = vec2(0.36, -0.16) - uTilt * 0.03;\n" +
+                      "    float diagGlow = exp(-((p.x - haloPos.x) * (p.x - haloPos.x) * 2.2 + (p.y - haloPos.y) * (p.y - haloPos.y) * 1.4)) * 0.25;\n" +
+                      "    col = mix(col, uHalo, diagGlow);\n" +
+                      "\n" +
+                      "    float glint = (uTilt.x * 1.3 + uTilt.y * 0.9) + invP * 2.6;\n" +
+                      "    vec2 s1c = vec2(0.34, 1.09) + vec2(0.08, 0.14) * invP - uTilt * 0.032;\n" +
+                      "    vec2 s2c = vec2(0.48, -0.96) + vec2(0.10, -0.15) * invP - uTilt * 0.038;\n" +
+                      "    col = shadeBgSphere(col, p, aa, s1c, 0.58 + 0.03 * invP, uS1Core, uS1Deep, 0.28, -1.0, glint);\n" +
+                      "    col = shadeBgSphere(col, p, aa, s2c, 0.69 + 0.04 * invP, uS2Core, uS2Deep, 0.92, 1.0, glint);\n" +
+                      "\n" +
+                      "    vec2 gapPos = vec2(0.34, -0.26) - uTilt * 0.025;\n" +
+                      "    float gapGlow = exp(-((p.x - gapPos.x) * (p.x - gapPos.x) * 4.2 + (p.y - gapPos.y) * (p.y - gapPos.y) * 2.8)) * 0.42;\n" +
+                      "    col = mix(col, uHalo, gapGlow);\n" +
+                      "\n" +
+                      "    vec2 s0c = vec2(-0.19, 0.16) + vec2(-0.07, 0.05) * invP + uTilt * 0.045;\n" +
+                      "    float rad = 0.64 + 0.075 * invP;\n" +
+                      "    vec2 dxy = p - s0c;\n" +
+                      "    float dist = length(dxy);\n" +
+                      "    float cov = 1.0 - smoothstep(rad - aa, rad + aa, dist);\n" +
+                      "    if (cov > 0.001) {\n" +
+                      "        vec2 nxy = dxy / rad;\n" +
+                      "        float nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));\n" +
+                      "        vec3 n = normalize(vec3(nxy, nz));\n" +
+                      "        float ndv = clamp(n.z, 0.0, 1.0);\n" +
+                      "\n" +
+                      "        float yaw = 0.46 + invP * 0.85 + uTilt.x * 0.45;\n" +
+                      "        float pitch = 0.28 + invP * 0.28 + uTilt.y * 0.35;\n" +
+                      "        vec3 rn = rotX(rotY(n, yaw), pitch);\n" +
+                      "\n" +
+                      "        float best = -2.0; float sec = -2.0;\n" +
+                      "        vec3 bDir = vec3(0.0, 0.0, 1.0);\n" +
+                      "        checkFace(rn, vec3( 0.5257311,  0.8506508,  0.0), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3(-0.5257311,  0.8506508,  0.0), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.5257311, -0.8506508,  0.0), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3(-0.5257311, -0.8506508,  0.0), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.0,  0.5257311,  0.8506508), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.0, -0.5257311,  0.8506508), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.0,  0.5257311, -0.8506508), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.0, -0.5257311, -0.8506508), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.8506508,  0.0,  0.5257311), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3(-0.8506508,  0.0,  0.5257311), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3( 0.8506508,  0.0, -0.5257311), best, sec, bDir);\n" +
+                      "        checkFace(rn, vec3(-0.8506508,  0.0, -0.5257311), best, sec, bDir);\n" +
+                      "\n" +
+                      "        float edge = smoothstep(0.0, 0.022, best - sec);\n" +
+                      "        float facetStrength = 0.55 + 0.45 * uProgress;\n" +
+                      "        float ridge = (1.0 - edge) * 0.055 * smoothstep(0.15, 0.55, ndv) * facetStrength;\n" +
+                      "\n" +
+                      "        vec3 lightDir = normalize(vec3(-0.45 + uTilt.x * 0.42, 0.52 + uTilt.y * 0.35, 0.72));\n" +
+                      "        vec3 rLight = rotX(rotY(lightDir, yaw), pitch);\n" +
+                      "        float fDiff = clamp(dot(bDir, rLight), 0.0, 1.0);\n" +
+                      "        float sDiff = clamp(dot(n, lightDir), 0.0, 1.0);\n" +
+                      "        float diffBlend = mix(sDiff, fDiff, 0.28 * facetStrength);\n" +
+                      "        float fres = pow(max(1.0 - ndv, 0.0001), 2.2);\n" +
+                      "\n" +
+                      "        vec3 s0 = mix(uS0Deep, uS0Core, clamp(0.28 + 0.62 * diffBlend + 0.22 * ndv, 0.0, 1.0));\n" +
+                      "        float facetTint = (fDiff - sDiff) * 0.17 * smoothstep(0.18, 0.65, ndv) * facetStrength;\n" +
+                      "        s0 = clamp(s0 + vec3(facetTint + ridge), 0.0, 1.0);\n" +
+                      "\n" +
+                      "        float dLen = max(length(n.xy), 0.0001);\n" +
+                      "        vec2 rimTarget = normalize(vec2(0.56 - uTilt.x * 0.22, -0.82 + uTilt.y * 0.20));\n" +
+                      "        float cDir = clamp(dot(n.xy / dLen, rimTarget), 0.0, 1.0);\n" +
+                      "        float crescent = pow(max(cDir, 0.0001), 1.5) * pow(max(1.0 - ndv, 0.0001), 1.7);\n" +
+                      "        s0 = mix(s0, uS0Rim, clamp(crescent * 1.15, 0.0, 1.0));\n" +
+                      "\n" +
+                      "        float innerCaustic = smoothstep(0.08, 0.26, ndv) * (1.0 - smoothstep(0.26, 0.55, ndv)) * cDir * 0.24;\n" +
+                      "        s0 = mix(s0, uHalo, clamp(innerCaustic, 0.0, 1.0));\n" +
+                      "        float bevel = (1.0 - smoothstep(0.0, 0.13, ndv)) * (1.0 - cDir * 0.65) * 0.36;\n" +
+                      "        s0 = mix(s0, uBevel, bevel);\n" +
+                      "\n" +
+                      "        vec2 suv = vec2(n.x * 1.05 + n.z * 0.12, n.y * 1.05 - n.z * 0.10) + uTilt * 0.07;\n" +
+                      "        float sp1 = sparkleLayer(suv, 175.0, 0.80, 0.22, glint);\n" +
+                      "        float sp2 = sparkleLayer(suv + vec2(-2.3, 4.1), 98.0, 0.91, 0.15, glint * 1.5);\n" +
+                      "        float spMask = clamp(0.18 + 0.85 * fres + 0.45 * cDir, 0.0, 1.0) * (0.6 + 0.4 * uProgress);\n" +
+                      "        float sp = clamp((sp1 * 0.48 + sp2 * 0.85) * spMask, 0.0, 1.0);\n" +
+                      "        s0 = mix(s0, uSparkle, sp);\n" +
+                      "\n" +
+                      "        col = mix(col, s0, cov);\n" +
+                      "    }\n" +
+                      "\n" +
+                      "    float dither = (hash21(gl_FragCoord.xy) - 0.5) * (1.2 / 255.0);\n" +
+                      "    gl_FragColor = vec4(clamp(col + vec3(dither), 0.0, 1.0), 1.0);\n" +
+                      "}\n";
+
+                  private final FloatBuffer quadBuffer = ByteBuffer.allocateDirect(8 * 4)
+                      .order(ByteOrder.nativeOrder()).asFloatBuffer();
+
+                  private HandlerThread glThread;
+                  private Handler glHandler;
+                  private Choreographer choreographer;
+                  private SensorManager sensorManager;
+                  private Sensor motionSensor;
+                  private boolean usingRotVec = false;
+                  private boolean sensorRegistered = false;
+                  private boolean receiverRegistered = false;
+
+                  private EGLDisplay eglDisplay = EGL14.EGL_NO_DISPLAY;
+                  private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
+                  private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
+                  private int program = 0;
+
+                  private int uResLoc = -1, uProgLoc = -1, uTiltLoc = -1;
+                  private int uBgTopLoc = -1, uBgMidLoc = -1, uBgBotLoc = -1, uHaloLoc = -1;
+                  private int uS0CoreLoc = -1, uS0DeepLoc = -1, uS0RimLoc = -1;
+                  private int uS1CoreLoc = -1, uS1DeepLoc = -1, uS2CoreLoc = -1, uS2DeepLoc = -1;
+                  private int uSparkleLoc = -1, uBevelLoc = -1;
+
+                  private float[] cBgTop, cBgMid, cBgBot, cHalo;
+                  private float[] cS0Core, cS0Deep, cS0Rim;
+                  private float[] cS1Core, cS1Deep, cS2Core, cS2Deep;
+                  private float[] cSparkle, cBevel;
+
+                  private int surfaceW = 0, surfaceH = 0;
+                  private boolean visible = false;
+                  private boolean screenIsOff = false;
+                  private boolean frameScheduled = false;
+
+                  private boolean hasPlayed = false;
+                  private long animStartMs = 0L;
+                  private float animProgress = 0.0f;
+
+                  private boolean hasBaseline = false;
+                  private float baseX = 0f, baseY = 0f;
+                  private float rawTiltX = 0f, rawTiltY = 0f;
+                  private float curTiltX = 0f, curTiltY = 0f;
+                  private float pageTargetX = 0f, curPageX = 0f;
+                  private float touchTargetX = 0f, touchTargetY = 0f;
+                  private float curTouchX = 0f, curTouchY = 0f;
+                  private long lastMotionMs = 0L;
+
+                  private final float[] rotMat = new float[9];
+                  private final float[] rotVec = new float[4];
+
+                  private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+                      @Override
+                      public void onReceive(Context context, Intent intent) {
+                          if (intent == null || intent.getAction() == null || glHandler == null) {
+                              return;
+                          }
+                          String act = intent.getAction();
+                          if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                              glHandler.post(() -> {
+                                  screenIsOff = true;
+                                  hasPlayed = false;
+                                  animStartMs = 0L;
+                                  animProgress = 0.0f;
+                                  hasBaseline = false;
+                                  touchTargetX = 0f;
+                                  touchTargetY = 0f;
+                                  stopLoop();
+                                  unregisterSensors();
+                              });
+                          } else if (Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act)) {
+                              glHandler.post(() -> {
+                                  screenIsOff = false;
+                                  if (visible) {
+                                      registerSensors();
+                                      if (!hasPlayed && animStartMs == 0L) {
+                                          animStartMs = SystemClock.uptimeMillis();
+                                      }
+                                      ensureLoop();
+                                  }
+                              });
+                          }
+                      }
+                  };
+
+                  private float[] parseRgb(int resId) {
+                      String[] parts = getResources().getString(resId).split(",");
+                      return new float[] {
+                          Float.parseFloat(parts[0].trim()),
+                          Float.parseFloat(parts[1].trim()),
+                          Float.parseFloat(parts[2].trim())
+                      };
+                  }
+
+                  @Override
+                  public void onCreate(SurfaceHolder surfaceHolder) {
+                      super.onCreate(surfaceHolder);
+                      setTouchEventsEnabled(true);
+                      quadBuffer.put(new float[] {
+                          -1f, -1f,
+                           1f, -1f,
+                          -1f,  1f,
+                           1f,  1f
+                      });
+                      quadBuffer.position(0);
+
+                      cBgTop = parseRgb(R.string.col_bg_top);
+                      cBgMid = parseRgb(R.string.col_bg_mid);
+                      cBgBot = parseRgb(R.string.col_bg_bot);
+                      cHalo = parseRgb(R.string.col_halo);
+                      cS0Core = parseRgb(R.string.col_s0_core);
+                      cS0Deep = parseRgb(R.string.col_s0_deep);
+                      cS0Rim = parseRgb(R.string.col_s0_rim);
+                      cS1Core = parseRgb(R.string.col_s1_core);
+                      cS1Deep = parseRgb(R.string.col_s1_deep);
+                      cS2Core = parseRgb(R.string.col_s2_core);
+                      cS2Deep = parseRgb(R.string.col_s2_deep);
+                      cSparkle = parseRgb(R.string.col_sparkle);
+                      cBevel = parseRgb(R.string.col_bevel);
+
+                      sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+                      if (sensorManager != null) {
+                          motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                          if (motionSensor != null) {
+                              usingRotVec = true;
+                          } else {
+                              motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                              usingRotVec = false;
+                          }
+                      }
+
+                      glThread = new HandlerThread("S24OrbGLThread");
+                      glThread.start();
+                      glHandler = new Handler(glThread.getLooper());
+                      glHandler.post(() -> choreographer = Choreographer.getInstance());
+
+                      if (!receiverRegistered) {
+                          IntentFilter filter = new IntentFilter();
+                          filter.addAction(Intent.ACTION_SCREEN_OFF);
+                          filter.addAction(Intent.ACTION_SCREEN_ON);
+                          filter.addAction(Intent.ACTION_USER_PRESENT);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                              registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                          } else {
+                              registerReceiver(screenReceiver, filter);
+                          }
+                          receiverRegistered = true;
+                      }
+                  }
+
+                  @Override
+                  public void onSurfaceCreated(SurfaceHolder holder) {
+                      super.onSurfaceCreated(holder);
+                      if (glHandler != null) {
+                          glHandler.post(() -> {
+                              initEgl(holder);
+                              if (isPreview()) {
+                                  hasPlayed = false;
+                                  animStartMs = SystemClock.uptimeMillis();
+                                  animProgress = 0.0f;
+                              }
+                              if (visible) {
+                                  registerSensors();
+                                  if (!hasPlayed && animStartMs == 0L) {
+                                      animStartMs = SystemClock.uptimeMillis();
+                                  }
+                                  ensureLoop();
+                              } else {
+                                  drawFrame();
+                              }
+                          });
+                      }
+                  }
+
+                  @Override
+                  public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                      super.onSurfaceChanged(holder, format, width, height);
+                      if (glHandler != null) {
+                          glHandler.post(() -> {
+                              surfaceW = width;
+                              surfaceH = height;
+                              drawFrame();
+                              if (visible) {
+                                  ensureLoop();
+                              }
+                          });
+                      }
+                  }
+
+                  @Override
+                  public void onVisibilityChanged(boolean v) {
+                      super.onVisibilityChanged(v);
+                      if (glHandler != null) {
+                          glHandler.post(() -> {
+                              visible = v;
+                              if (v) {
+                                  if (!screenIsOff) {
+                                      registerSensors();
+                                      if (!hasPlayed && animStartMs == 0L) {
+                                          animStartMs = SystemClock.uptimeMillis();
+                                      }
+                                      ensureLoop();
+                                  } else {
+                                      drawFrame();
+                                  }
+                              } else {
+                                  stopLoop();
+                                  unregisterSensors();
+                              }
+                          });
+                      }
+                  }
+
+                  @Override
+                  public void onOffsetsChanged(float xOffset, float yOffset, float xStep, float yStep, int xPix, int yPix) {
+                      super.onOffsetsChanged(xOffset, yOffset, xStep, yStep, xPix, yPix);
+                      if (glHandler != null) {
+                          final float target = Math.max(-1f, Math.min(1f, (xOffset - 0.5f) * 2.0f));
+                          glHandler.post(() -> {
+                              if (Math.abs(target - pageTargetX) > 0.002f) {
+                                  pageTargetX = target;
+                                  lastMotionMs = SystemClock.uptimeMillis();
+                                  ensureLoop();
+                              }
+                          });
+                      }
+                  }
+
+                  @Override
+                  public void onTouchEvent(MotionEvent event) {
+                      super.onTouchEvent(event);
+                      if (glHandler == null || surfaceW <= 0 || surfaceH <= 0) {
+                          return;
+                      }
+                      final int act = event.getActionMasked();
+                      final float tx = Math.max(-1f, Math.min(1f, (event.getX() / surfaceW - 0.5f) * 1.4f));
+                      final float ty = Math.max(-1f, Math.min(1f, (0.5f - event.getY() / surfaceH) * 1.4f));
+                      glHandler.post(() -> {
+                          if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                              touchTargetX = tx;
+                              touchTargetY = ty;
+                          } else {
+                              touchTargetX = 0f;
+                              touchTargetY = 0f;
+                          }
+                          lastMotionMs = SystemClock.uptimeMillis();
+                          ensureLoop();
+                      });
+                  }
+
+                  @Override
+                  public void onSensorChanged(SensorEvent event) {
+                      if (event == null || event.values == null) {
+                          return;
+                      }
+                      float sx = 0f, sy = 0f;
+                      if (usingRotVec) {
+                          int copyLen = Math.min(event.values.length, 4);
+                          System.arraycopy(event.values, 0, rotVec, 0, copyLen);
+                          try {
+                              SensorManager.getRotationMatrixFromVector(rotMat, rotVec);
+                              sx = rotMat[6];
+                              sy = rotMat[7];
+                          } catch (Exception ignored) {
+                              return;
+                          }
+                      } else if (event.values.length >= 2) {
+                          sx = -event.values[0] / 9.81f;
+                          sy = event.values[1] / 9.81f;
+                      }
+                      if (!hasBaseline) {
+                          baseX = sx;
+                          baseY = sy;
+                          hasBaseline = true;
+                      } else {
+                          baseX += (sx - baseX) * 0.008f;
+                          baseY += (sy - baseY) * 0.008f;
+                      }
+                      float nx = Math.max(-1f, Math.min(1f, (sx - baseX) * 2.4f));
+                      float ny = Math.max(-1f, Math.min(1f, (sy - baseY) * 2.4f));
+                      if (Math.abs(nx - rawTiltX) > 0.008f || Math.abs(ny - rawTiltY) > 0.008f) {
+                          rawTiltX = nx;
+                          rawTiltY = ny;
+                          lastMotionMs = SystemClock.uptimeMillis();
+                          ensureLoop();
+                      }
+                  }
+
+                  @Override
+                  public void onAccuracyChanged(Sensor sensor, int accuracy) {
+                  }
+
+                  @Override
+                  public void doFrame(long frameTimeNanos) {
+                      frameScheduled = false;
+                      if (!visible || eglDisplay == EGL14.EGL_NO_DISPLAY) {
+                          return;
+                      }
+                      long now = SystemClock.uptimeMillis();
+                      boolean animating = false;
+                      if (!hasPlayed) {
+                          if (animStartMs == 0L) {
+                              animStartMs = now;
+                          }
+                          float t = Math.min(1f, Math.max(0f, (now - animStartMs) / (float) SETTLE_DURATION_MS));
+                          float inv = 1f - t;
+                          animProgress = 1f - inv * inv * inv;
+                          if (t >= 1f) {
+                              animProgress = 1f;
+                              hasPlayed = true;
+                          } else {
+                              animating = true;
+                          }
+                      }
+
+                      curTiltX += (rawTiltX - curTiltX) * 0.14f;
+                      curTiltY += (rawTiltY - curTiltY) * 0.14f;
+                      curPageX += (pageTargetX - curPageX) * 0.12f;
+                      curTouchX += (touchTargetX - curTouchX) * 0.12f;
+                      curTouchY += (touchTargetY - curTouchY) * 0.12f;
+
+                      drawFrame();
+
+                      boolean moving = Math.abs(rawTiltX - curTiltX) > 0.002f
+                          || Math.abs(rawTiltY - curTiltY) > 0.002f
+                          || Math.abs(pageTargetX - curPageX) > 0.002f
+                          || Math.abs(touchTargetX - curTouchX) > 0.002f
+                          || Math.abs(touchTargetY - curTouchY) > 0.002f
+                          || (now - lastMotionMs) < 350L;
+
+                      if (animating || moving) {
+                          ensureLoop();
+                      }
+                  }
+
+                  private void registerSensors() {
+                      if (!sensorRegistered && sensorManager != null && motionSensor != null && glHandler != null) {
+                          sensorManager.registerListener(this, motionSensor, SensorManager.SENSOR_DELAY_GAME, glHandler);
+                          sensorRegistered = true;
+                      }
+                  }
+
+                  private void unregisterSensors() {
+                      if (sensorRegistered && sensorManager != null) {
+                          sensorManager.unregisterListener(this);
+                          sensorRegistered = false;
+                      }
+                  }
+
+                  private void ensureLoop() {
+                      if (!frameScheduled && visible && choreographer != null && eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                          frameScheduled = true;
+                          choreographer.postFrameCallback(this);
+                      }
+                  }
+
+                  private void stopLoop() {
+                      if (frameScheduled && choreographer != null) {
+                          choreographer.removeFrameCallback(this);
+                      }
+                      frameScheduled = false;
+                  }
+
+                  @Override
+                  public void onSurfaceDestroyed(SurfaceHolder holder) {
+                      super.onSurfaceDestroyed(holder);
+                      runOnGlSync(() -> {
+                          stopLoop();
+                          unregisterSensors();
+                          releaseEgl();
+                      });
+                  }
+
+                  @Override
+                  public void onDestroy() {
+                      super.onDestroy();
+                      if (receiverRegistered) {
+                          try {
+                              unregisterReceiver(screenReceiver);
+                          } catch (IllegalArgumentException ignored) {
+                          }
+                          receiverRegistered = false;
+                      }
+                      runOnGlSync(() -> {
+                          stopLoop();
+                          unregisterSensors();
+                          releaseEgl();
+                      });
+                      if (glThread != null) {
+                          glThread.quitSafely();
+                          glThread = null;
+                          glHandler = null;
+                      }
+                  }
+
+                  private void runOnGlSync(Runnable task) {
+                      if (glHandler == null) {
+                          return;
+                      }
+                      CountDownLatch latch = new CountDownLatch(1);
+                      boolean posted = glHandler.post(() -> {
+                          try {
+                              task.run();
+                          } finally {
+                              latch.countDown();
+                          }
+                      });
+                      if (posted) {
+                          try {
+                              latch.await(1500, TimeUnit.MILLISECONDS);
+                          } catch (InterruptedException ignored) {
+                              Thread.currentThread().interrupt();
+                          }
+                      }
+                  }
+
+                  private void initEgl(SurfaceHolder holder) {
+                      releaseEgl();
+                      eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+                      if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
+                          return;
+                      }
+                      int[] version = new int[2];
+                      if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+                          releaseEgl();
+                          return;
+                      }
+                      int[] configAttribs = new int[] {
+                          EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                          EGL14.EGL_RED_SIZE, 8,
+                          EGL14.EGL_GREEN_SIZE, 8,
+                          EGL14.EGL_BLUE_SIZE, 8,
+                          EGL14.EGL_ALPHA_SIZE, 8,
+                          EGL14.EGL_NONE
+                      };
+                      EGLConfig[] configs = new EGLConfig[1];
+                      int[] numConfigs = new int[1];
+                      if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+                          || numConfigs[0] <= 0) {
+                          releaseEgl();
+                          return;
+                      }
+                      int[] contextAttribs = new int[] { EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE };
+                      eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0);
+                      int[] surfaceAttribs = new int[] { EGL14.EGL_NONE };
+                      eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], holder.getSurface(), surfaceAttribs, 0);
+                      if (eglContext == EGL14.EGL_NO_CONTEXT || eglSurface == EGL14.EGL_NO_SURFACE) {
+                          releaseEgl();
+                          return;
+                      }
+                      if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                          releaseEgl();
+                          return;
+                      }
+
+                      program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER);
+                      if (program != 0) {
+                          uResLoc = GLES20.glGetUniformLocation(program, "uResolution");
+                          uProgLoc = GLES20.glGetUniformLocation(program, "uProgress");
+                          uTiltLoc = GLES20.glGetUniformLocation(program, "uTilt");
+                          uBgTopLoc = GLES20.glGetUniformLocation(program, "uBgTop");
+                          uBgMidLoc = GLES20.glGetUniformLocation(program, "uBgMid");
+                          uBgBotLoc = GLES20.glGetUniformLocation(program, "uBgBot");
+                          uHaloLoc = GLES20.glGetUniformLocation(program, "uHalo");
+                          uS0CoreLoc = GLES20.glGetUniformLocation(program, "uS0Core");
+                          uS0DeepLoc = GLES20.glGetUniformLocation(program, "uS0Deep");
+                          uS0RimLoc = GLES20.glGetUniformLocation(program, "uS0Rim");
+                          uS1CoreLoc = GLES20.glGetUniformLocation(program, "uS1Core");
+                          uS1DeepLoc = GLES20.glGetUniformLocation(program, "uS1Deep");
+                          uS2CoreLoc = GLES20.glGetUniformLocation(program, "uS2Core");
+                          uS2DeepLoc = GLES20.glGetUniformLocation(program, "uS2Deep");
+                          uSparkleLoc = GLES20.glGetUniformLocation(program, "uSparkle");
+                          uBevelLoc = GLES20.glGetUniformLocation(program, "uBevel");
+                      }
+                  }
+
+                  private void drawFrame() {
+                      if (eglDisplay == EGL14.EGL_NO_DISPLAY || eglSurface == EGL14.EGL_NO_SURFACE
+                          || eglContext == EGL14.EGL_NO_CONTEXT || program == 0 || surfaceW <= 0 || surfaceH <= 0) {
+                          return;
+                      }
+                      GLES20.glViewport(0, 0, surfaceW, surfaceH);
+                      GLES20.glUseProgram(program);
+
+                      float totalX = Math.max(-1.25f, Math.min(1.25f, curTiltX + curPageX * 0.45f + curTouchX * 0.35f));
+                      float totalY = Math.max(-1.25f, Math.min(1.25f, curTiltY + curTouchY * 0.35f));
+
+                      GLES20.glUniform2f(uResLoc, (float) surfaceW, (float) surfaceH);
+                      GLES20.glUniform1f(uProgLoc, animProgress);
+                      GLES20.glUniform2f(uTiltLoc, totalX, totalY);
+                      GLES20.glUniform3f(uBgTopLoc, cBgTop[0], cBgTop[1], cBgTop[2]);
+                      GLES20.glUniform3f(uBgMidLoc, cBgMid[0], cBgMid[1], cBgMid[2]);
+                      GLES20.glUniform3f(uBgBotLoc, cBgBot[0], cBgBot[1], cBgBot[2]);
+                      GLES20.glUniform3f(uHaloLoc, cHalo[0], cHalo[1], cHalo[2]);
+                      GLES20.glUniform3f(uS0CoreLoc, cS0Core[0], cS0Core[1], cS0Core[2]);
+                      GLES20.glUniform3f(uS0DeepLoc, cS0Deep[0], cS0Deep[1], cS0Deep[2]);
+                      GLES20.glUniform3f(uS0RimLoc, cS0Rim[0], cS0Rim[1], cS0Rim[2]);
+                      GLES20.glUniform3f(uS1CoreLoc, cS1Core[0], cS1Core[1], cS1Core[2]);
+                      GLES20.glUniform3f(uS1DeepLoc, cS1Deep[0], cS1Deep[1], cS1Deep[2]);
+                      GLES20.glUniform3f(uS2CoreLoc, cS2Core[0], cS2Core[1], cS2Core[2]);
+                      GLES20.glUniform3f(uS2DeepLoc, cS2Deep[0], cS2Deep[1], cS2Deep[2]);
+                      GLES20.glUniform3f(uSparkleLoc, cSparkle[0], cSparkle[1], cSparkle[2]);
+                      GLES20.glUniform3f(uBevelLoc, cBevel[0], cBevel[1], cBevel[2]);
+
+                      int posLoc = GLES20.glGetAttribLocation(program, "aPosition");
+                      quadBuffer.position(0);
+                      GLES20.glEnableVertexAttribArray(posLoc);
+                      GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer);
+                      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+                      GLES20.glDisableVertexAttribArray(posLoc);
+
+                      EGL14.eglSwapBuffers(eglDisplay, eglSurface);
+                  }
+
+                  private void releaseEgl() {
+                      if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                          if (program != 0) {
+                              GLES20.glDeleteProgram(program);
+                              program = 0;
+                          }
+                          EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                          if (eglSurface != EGL14.EGL_NO_SURFACE) {
+                              EGL14.eglDestroySurface(eglDisplay, eglSurface);
+                              eglSurface = EGL14.EGL_NO_SURFACE;
+                          }
+                          if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                              EGL14.eglDestroyContext(eglDisplay, eglContext);
+                              eglContext = EGL14.EGL_NO_CONTEXT;
+                          }
+                          EGL14.eglTerminate(eglDisplay);
+                          eglDisplay = EGL14.EGL_NO_DISPLAY;
+                      }
+                  }
+
+                  private int compileShader(int type, String source) {
+                      int shader = GLES20.glCreateShader(type);
+                      GLES20.glShaderSource(shader, source);
+                      GLES20.glCompileShader(shader);
+                      int[] status = new int[1];
+                      GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0);
+                      if (status[0] == 0) {
+                          GLES20.glDeleteShader(shader);
+                          return 0;
+                      }
+                      return shader;
+                  }
+
+                  private int createProgram(String vsSource, String fsSource) {
+                      int vs = compileShader(GLES20.GL_VERTEX_SHADER, vsSource);
+                      int fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSource);
+                      if (vs == 0 || fs == 0) {
+                          if (vs != 0) GLES20.glDeleteShader(vs);
+                          if (fs != 0) GLES20.glDeleteShader(fs);
+                          return 0;
+                      }
+                      int p = GLES20.glCreateProgram();
+                      GLES20.glAttachShader(p, vs);
+                      GLES20.glAttachShader(p, fs);
+                      GLES20.glLinkProgram(p);
+                      GLES20.glDeleteShader(vs);
+                      GLES20.glDeleteShader(fs);
+                      int[] status = new int[1];
+                      GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, status, 0);
+                      if (status[0] == 0) {
+                          GLES20.glDeleteProgram(p);
+                          return 0;
+                      }
+                      return p;
+                  }
+              }
+          }
+          """)
+
+          flavors = []
+          mapping = []
+          for t in THEMES:
+              fid = t["id"]
+              lbl = t["label"]
+              draw_dir = Path(f"app/src/{fid}/res/drawable-nodpi")
+              draw_dir.mkdir(parents=True, exist_ok=True)
+
+              thumb_arr = render_orb_image(t, 450, 800, cx_view=0.0, cy_view=0.0, span=1.0)
+              Image.fromarray(thumb_arr, mode="RGB").save(draw_dir / "thumb_wallpaper.jpg", quality=92)
+
+              icon_arr = render_orb_image(t, 256, 256, cx_view=0.06, cy_view=0.02, span=1.18)
+              Image.fromarray(icon_arr, mode="RGB").save(draw_dir / "ic_wallpaper.png")
+
+              write(f"app/src/{fid}/res/values/strings.xml", f"""<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">{lbl}</string>
+              <string name="wallpaper_desc">{lbl} real-time 3D shader live wallpaper</string>
+              <string name="col_bg_top">{rgb_str(t["bg_top"])}</string>
+              <string name="col_bg_mid">{rgb_str(t["bg_mid"])}</string>
+              <string name="col_bg_bot">{rgb_str(t["bg_bot"])}</string>
+              <string name="col_halo">{rgb_str(t["halo"])}</string>
+              <string name="col_s0_core">{rgb_str(t["s0_core"])}</string>
+              <string name="col_s0_deep">{rgb_str(t["s0_deep"])}</string>
+              <string name="col_s0_rim">{rgb_str(t["s0_rim"])}</string>
+              <string name="col_s1_core">{rgb_str(t["s1_core"])}</string>
+              <string name="col_s1_deep">{rgb_str(t["s1_deep"])}</string>
+              <string name="col_s2_core">{rgb_str(t["s2_core"])}</string>
+              <string name="col_s2_deep">{rgb_str(t["s2_deep"])}</string>
+              <string name="col_sparkle">{rgb_str(t["sparkle"])}</string>
+              <string name="col_bevel">{rgb_str(t["bevel"])}</string>
+          </resources>
+          """)
+              flavors.append(f'        {fid} {{\n            dimension "theme"\n            applicationIdSuffix ".{fid}"\n        }}')
+              mapping.append(f"{fid}\t{t['apk']}")
+              print(f"Generated theme & previews: {fid} -> {lbl}")
+
+          write("app/build.gradle", """plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.shenno.s24orb3d'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.shenno.s24orb3d"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              flavorDimensions "theme"
+              productFlavors {
+          """ + "\n".join(flavors) + """
+              }
+          }
+          """)
+
+          write("apk_map.tsv", "\n".join(mapping) + "\n")
+          PYEOF
+
+      - name: Build all 3D shader APKs
+        run: |
+          gradle assembleDebug --no-daemon
+          mkdir -p out_apks
+          while IFS=$'\t' read -r fid outname; do
+            cp app/build/outputs/apk/${fid}/debug/*.apk "out_apks/${outname}"
+          done < apk_map.tsv
+          ls -lh out_apks
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: s24-3d-shader-apks
+          path: out_apks/*.apk
